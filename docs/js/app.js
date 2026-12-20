@@ -98,10 +98,12 @@ const PRODUCTS = [
 const productById = (id) => PRODUCTS.find((p) => p.id === id);
 const photoFor = (product, alt = "") => `<img src="img/products/${product.id}.webp" alt="${esc(alt)}" loading="lazy" decoding="async" />`;
 
-function renderProducts() {
+function renderProducts(filter = "") {
+  const searchLower = filter.toLowerCase();
   for (const pet of ["cat", "dog"]) {
     const grid = $(`#grid-${pet}`);
-    grid.innerHTML = PRODUCTS.filter((p) => p.pet === pet).map((p) => `
+    const filtered = PRODUCTS.filter((p) => p.pet === pet && (p.name.toLowerCase().includes(searchLower) || p.desc.toLowerCase().includes(searchLower)));
+    grid.innerHTML = filtered.map((p) => `
       <article class="card${p.feature ? " feature" : ""}">
         <div class="art">${photoFor(p, p.name)}${p.tag ? `<span class="tag">${p.tag}</span>` : ""}</div>
         <h3>${esc(p.name)}</h3>
@@ -531,8 +533,133 @@ function setupChant() {
   io.observe($("#chant"));
 }
 
+/* ---------- search autocomplete ---------- */
+let searchTimeout = null;
+let selectedIndex = -1;
+let searchResults = [];
+
+function highlightMatch(text, query) {
+  if (!query) return esc(text);
+  const regex = new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+  return esc(text).replace(regex, '<mark>$1</mark>');
+}
+
+function showSearchDropdown(query) {
+  const dropdown = $("#search-dropdown");
+  if (!query || query.length < 1) {
+    dropdown.hidden = true;
+    return;
+  }
+
+  const queryLower = query.toLowerCase();
+  searchResults = PRODUCTS.filter(p =>
+    p.name.toLowerCase().includes(queryLower) ||
+    p.desc.toLowerCase().includes(queryLower)
+  ).slice(0, 8);
+
+  if (searchResults.length === 0) {
+    dropdown.innerHTML = `<div class="search-empty"><span class="e-paw">${PAW_SVG}</span><p>No products found for "${esc(query)}"</p></div>`;
+  } else {
+    dropdown.innerHTML = searchResults.map((p, i) => `
+      <div class="search-item" data-index="${i}" data-id="${p.id}">
+        <div class="search-item-thumb">${photoFor(p)}</div>
+        <div class="search-item-info">
+          <div class="search-item-name">${highlightMatch(p.name, query)}</div>
+          <div class="search-item-meta">
+            <span class="search-item-cat ${p.pet}">${p.pet === 'cat' ? 'Cat Corner' : 'Dog Corner'}</span>
+            <span class="search-item-price">${rupiah(p.price)}</span>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  dropdown.hidden = false;
+  selectedIndex = -1;
+}
+
+function hideSearchDropdown() {
+  $("#search-dropdown").hidden = true;
+  selectedIndex = -1;
+}
+
+function selectSearchItem(index) {
+  if (index < 0 || index >= searchResults.length) return;
+  const product = searchResults[index];
+  hideSearchDropdown();
+  $("#search-input").value = product.name;
+  renderProducts(product.name);
+  const sectionId = product.pet === 'cat' ? '#kucing' : '#anjing';
+  const section = $(sectionId);
+  if (section) {
+    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
 /* ---------- events ---------- */
 function bind() {
+  const searchInput = $("#search-input");
+  if (searchInput) {
+    searchInput.addEventListener("input", (e) => {
+      clearTimeout(searchTimeout);
+      const query = e.target.value.trim();
+      searchTimeout = setTimeout(() => {
+        showSearchDropdown(query);
+        renderProducts(query);
+      }, 250);
+    });
+
+    searchInput.addEventListener("keydown", (e) => {
+      const dropdown = $("#search-dropdown");
+      if (dropdown.hidden) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        selectedIndex = Math.min(selectedIndex + 1, searchResults.length - 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        selectedIndex = Math.max(selectedIndex - 1, 0);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (selectedIndex >= 0) {
+          selectSearchItem(selectedIndex);
+        } else if (searchResults.length > 0) {
+          selectSearchItem(0);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        hideSearchDropdown();
+      }
+
+      // Update visual selection
+      $$(".search-item").forEach((item, i) => {
+        item.classList.toggle("selected", i === selectedIndex);
+      });
+    });
+
+    searchInput.addEventListener("focus", () => {
+      const query = searchInput.value.trim();
+      if (query.length >= 1) showSearchDropdown(query);
+    });
+  }
+
+  // Click outside to close dropdown
+  document.addEventListener("click", (e) => {
+    const searchContainer = $(".search-container");
+    if (searchContainer && !searchContainer.contains(e.target)) {
+      hideSearchDropdown();
+    }
+  });
+
+  // Handle search item clicks
+  document.addEventListener("click", (e) => {
+    const item = e.target.closest(".search-item");
+    if (item) {
+      const index = parseInt(item.dataset.index);
+      selectSearchItem(index);
+    }
+  });
+
   document.addEventListener("click", (e) => {
     const t = e.target;
     const add = t.closest("[data-add]"); if (add) return addToCart(add.dataset.add, add);
